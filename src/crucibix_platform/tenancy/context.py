@@ -28,6 +28,17 @@ def set_request_context(
     _tenant_id.set(tenant_id)
     _correlation_id.set(correlation_id)
     _subject.set(subject)
+    # Mirror the context onto the structured logs + the current span in one place, so tracing/logging
+    # stay tenant+correlation tagged without each call site remembering to attach them (the NFR).
+    # Lazy import keeps this module import-cycle- and OTel-free at load time.
+    from crucibix_platform.observability.context import bind_observability_context
+
+    bind_observability_context(tenant_id=tenant_id, correlation_id=correlation_id, subject=subject)
+
+
+def set_correlation_id(correlation_id: str | None) -> None:
+    """Set only the correlation id (used by the ASGI middleware before the tenant is known)."""
+    _correlation_id.set(correlation_id)
 
 
 def current_tenant_id() -> uuid.UUID | None:
