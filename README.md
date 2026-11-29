@@ -10,7 +10,7 @@ the cross-cutting machinery so each `crucibix-<context>` service focuses on its 
 | **Tenancy** | request-scoped tenant/correlation context, tenant-scoped column mixin (pooled multi-tenancy), and a reusable **tenant-isolation invariant** (`crucibix_platform.testing`) that replaces the DB-level net RLS used to give |
 | **Domain** | `AggregateRoot` / `Entity` / `ValueObject` / `DomainEvent` base classes + a domain error hierarchy |
 | **Events** | the shared event envelope (matches the AsyncAPI contract), `EventPublisher` port + transactional **outbox** + `ProcessedEvent` idempotency ledger |
-| **Observability** | structlog JSON logging + optional OpenTelemetry wiring |
+| **Observability** | structlog JSON logging + OpenTelemetry bootstrap (`configure_observability`): tenant+correlation on every log line and span (HTTP via the tenant-context middleware, events via `observe_handlers`), request + consumer metrics. Inert until an OTLP endpoint is set. See [docs/production-hardening-recipe.md](docs/production-hardening-recipe.md) |
 | **PII encryption** | per-org envelope encryption (`crucibix_platform.security.pii`): a KMS-wrapped data key, an `EnvelopeCipher` with key rotation, and an `EncryptedType` SQLAlchemy column for PII fields |
 
 ## Use it in a service

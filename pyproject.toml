@@ -23,6 +23,18 @@ dependencies = [
     "cryptography>=43",
     "httpx>=0.27,<1.0",
     "structlog>=24.4",
+    # Observability — SHIPPED (not [dev]-only) so the bootstrap, instrumentation and OTLP export are
+    # present in every prod image. They stay INERT until `otel_exporter_otlp_endpoint` is set
+    # (configure_observability is a no-op without it), so unit tests and local runs never need a
+    # collector. The OTLP exporter is the HTTP/protobuf variant (collector :4318) — no grpcio native
+    # wheel, so it installs cleanly on every platform (mac/arm included).
+    "opentelemetry-api>=1.27,<2.0",
+    "opentelemetry-sdk>=1.27,<2.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.27,<2.0",
+    "opentelemetry-instrumentation-fastapi>=0.48b0",
+    "opentelemetry-instrumentation-httpx>=0.48b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.48b0",
+    "opentelemetry-instrumentation-logging>=0.48b0",
 ]
 
 [project.optional-dependencies]
@@ -35,10 +47,17 @@ dev = [
     "ruff>=0.7",
     "mypy>=1.11",
     "boto3>=1.35",
+    # The shipped test TEMPLATES (crucibix_platform.testing.*) that services import. PyYAML backs the
+    # contract-conformance helper; the heavier contract/perf tools (schemathesis, pact, locust) are
+    # imported lazily inside the helpers so they are only needed when a service actually runs them.
+    "pyyaml>=6.0",
+    "schemathesis>=3.38",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crucibix_platform"]
+# Ship the non-Python test templates (k6 script + ZAP config) services copy from.
+force-include = { "src/crucibix_platform/testing/templates" = "crucibix_platform/testing/templates" }
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
@@ -59,4 +78,16 @@ mypy_path = "src"
 
 [[tool.mypy.overrides]]
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# OpenTelemetry instrumentation packages are not fully typed; the bootstrap imports them inside
+# guards, so keep strict typing off these third-party modules. schemathesis/pact/yaml are test-only
+# and imported lazily inside the helpers.
+module = [
+    "opentelemetry.*",
+    "schemathesis",
+    "schemathesis.*",
+    "yaml",
+]
 ignore_missing_imports = true
