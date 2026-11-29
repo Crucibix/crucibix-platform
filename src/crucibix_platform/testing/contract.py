@@ -36,46 +36,59 @@ def _operation_ids(spec: dict[str, Any]) -> set[str]:
     }
 
 
+#: Infrastructure paths that live under the shared factory but are not part of a service's contract.
+_HEALTH_PATHS = frozenset({"/healthz", "/readyz"})
+
+
+def _strip_prefix(path: str, prefix: str) -> str:
+    return path[len(prefix) :] if prefix and path.startswith(prefix) else path
+
+
 def assert_openapi_conformance(
     app: FastAPI,
     spec_path: str | Path,
     *,
+    api_prefix: str = "",
     require_privileges: bool = True,
+    public_paths: frozenset[str] | set[str] | tuple[str, ...] = (),
     exact_paths: bool = True,
 ) -> None:
     """Assert the running app conforms to the committed OpenAPI document.
 
-    * ``exact_paths`` (default): committed paths == live paths. Set ``False`` to only require that
-      every committed path/operation is *served* (the app may expose more, e.g. health).
-    * committed operationIds == live operationIds, and live operationIds are unique.
-    * ``require_privileges``: every committed ``/v1`` operation carries ``x-required-privilege``.
+    * **Every committed path/operation is served** by the app (the contract is implemented). Paths are
+      compared after stripping ``api_prefix`` from the live routes (the committed spec documents paths
+      without the service's mount prefix, e.g. ``/orders`` live at ``/v1/orders``); health routes are
+      ignored on both sides.
+    * ``exact_paths`` (default) additionally forbids *undocumented* surface: the app serves nothing
+      beyond the committed paths (+ health + ``public_paths``).
+    * committed operationIds ⊆ live operationIds, and live operationIds are unique.
+    * ``require_privileges``: every committed operation (minus ``public_paths``) declares
+      ``x-required-privilege``.
 
     Raises :class:`AssertionError` (so pytest renders a failure) naming the exact drift.
     """
     committed = _load_yaml(spec_path)
     live = app.openapi()
+    public = frozenset(public_paths)
 
-    committed_paths = set(committed.get("paths", {}))
-    live_paths = set(live.get("paths", {}))
+    committed_paths = {p for p in committed.get("paths", {}) if p not in _HEALTH_PATHS}
+    served = {
+        _strip_prefix(p, api_prefix)
+        for p in live.get("paths", {})
+        if p not in _HEALTH_PATHS
+    }
+
+    unserved = committed_paths - served
+    assert not unserved, f"committed paths NOT served by the app: {sorted(unserved)}"
     if exact_paths:
-        assert committed_paths == live_paths, (
-            f"OpenAPI path drift — only in spec: {sorted(committed_paths - live_paths)}; "
-            f"only in app: {sorted(live_paths - committed_paths)}"
-        )
-    else:
-        missing = committed_paths - live_paths
-        assert not missing, f"committed paths not served by the app: {sorted(missing)}"
+        undocumented = served - committed_paths - public
+        assert not undocumented, f"undocumented paths served by the app: {sorted(undocumented)}"
 
     committed_ops = _operation_ids(committed)
     live_ops = _operation_ids(live)
     assert committed_ops <= live_ops, (
         f"committed operationIds not served by the app: {sorted(committed_ops - live_ops)}"
     )
-    if exact_paths:
-        assert committed_ops == live_ops, (
-            f"operationId drift — only in spec: {sorted(committed_ops - live_ops)}; "
-            f"only in app: {sorted(live_ops - committed_ops)}"
-        )
 
     # Uniqueness in the live app (duplicate operationIds break client codegen + the gate).
     live_id_list = [
@@ -91,11 +104,11 @@ def assert_openapi_conformance(
         missing_priv = [
             op["operationId"]
             for path, ops in committed.get("paths", {}).items()
-            if path.startswith("/v1/")
+            if path not in _HEALTH_PATHS and path not in public
             for op in ops.values()
             if isinstance(op, dict) and "operationId" in op and "x-required-privilege" not in op
         ]
-        assert not missing_priv, f"/v1 operations missing x-required-privilege: {sorted(missing_priv)}"
+        assert not missing_priv, f"operations missing x-required-privilege: {sorted(missing_priv)}"
 
 
 def load_asgi_schema(app: FastAPI, *, base_path: str = "/openapi.json") -> Any:

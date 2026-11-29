@@ -81,13 +81,23 @@ def test_openapi_conformance_passes_for_matching_spec(tmp_path) -> None:
     assert_openapi_conformance(client.app, spec_file)  # type: ignore[attr-defined]
 
 
+def test_openapi_conformance_is_prefix_aware(tmp_path) -> None:
+    # Fleet convention: the committed spec documents paths WITHOUT the /v1 mount prefix.
+    client = _app()
+    spec = copy.deepcopy(client.app.openapi())  # type: ignore[attr-defined]
+    spec["paths"] = {p.replace("/v1", "", 1): op for p, op in spec["paths"].items()}
+    spec_file = tmp_path / "openapi.yaml"
+    spec_file.write_text(yaml.safe_dump(spec))
+    assert_openapi_conformance(client.app, spec_file, api_prefix="/v1")  # type: ignore[attr-defined]
+
+
 def test_openapi_conformance_detects_path_drift(tmp_path) -> None:
     client = _app()
     spec = copy.deepcopy(client.app.openapi())  # type: ignore[attr-defined]
     spec["paths"]["/v1/ghost"] = {"get": {"operationId": "ghost"}}
     spec_file = tmp_path / "openapi.yaml"
     spec_file.write_text(yaml.safe_dump(spec))
-    with pytest.raises(AssertionError, match="path drift"):
+    with pytest.raises(AssertionError, match="NOT served by the app"):
         assert_openapi_conformance(client.app, spec_file)  # type: ignore[attr-defined]
 
 
