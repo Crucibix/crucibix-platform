@@ -56,8 +56,10 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crucibix_platform"]
-# Ship the non-Python test templates (k6 script + ZAP config) services copy from.
-force-include = { "src/crucibix_platform/testing/templates" = "crucibix_platform/testing/templates" }
+# The non-Python test templates (k6 script + ZAP config) services copy from ship automatically:
+# `packages` above already includes every file under the package tree, so a force-include of the
+# same directory adds each template a SECOND time and breaks the wheel build with a duplicate
+# archive-path error (regression from #9, triggered once the dir held >0 non-.py files).
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
