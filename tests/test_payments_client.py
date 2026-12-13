@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -231,6 +232,46 @@ def test_client_credentials_provider_asserts_tenant() -> None:
     )
     headers = provider.auth_headers(organization_id=ORG, subject_token=None)
     assert headers == {"Authorization": "Bearer svc-abc", "X-Tenant-Id": str(ORG)}
+
+
+@pytest.mark.parametrize("mode", ["client_credentials", "token_exchange"])
+@pytest.mark.parametrize(
+    ("audience", "scope", "sent"),
+    [
+        ("documents", "", {"audience": "documents"}),
+        ("", "documents:broker", {"scope": "documents:broker"}),
+        ("", "", {}),
+        (" ", " ", {}),
+        ("documents", "documents:broker", {"audience": "documents", "scope": "documents:broker"}),
+    ],
+)
+def test_blank_audience_and_scope_are_left_out_of_the_token_request(
+    mode: str, audience: str, scope: str, sent: dict[str, str]
+) -> None:
+    """Keycloak 26 answers ``scope=`` with 400 ``invalid_scope``, so a blank one must not be sent."""
+    forms: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # keep_blank_values: a parameter sent as ``scope=`` must show up here, not be dropped.
+        forms.append(dict(parse_qsl(request.content.decode(), keep_blank_values=True)))
+        return httpx.Response(200, json={"access_token": "svc-abc", "expires_in": 120})
+
+    provider = KeycloakServiceTokenProvider(
+        mode=mode,
+        token_url="https://auth.example/token",
+        client_id="investors-svc",
+        client_secret="shh",
+        audience=audience,
+        scope=scope,
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    headers = provider.auth_headers(organization_id=ORG, subject_token="user-token")
+
+    assert headers["Authorization"] == "Bearer svc-abc"
+    assert len(forms) == 1
+    assert {k: v for k, v in forms[0].items() if k in ("audience", "scope")} == sent
+    assert forms[0]["client_id"] == "investors-svc"  # the rest of the request is untouched
+    assert forms[0]["client_secret"] == "shh"
 
 
 def test_unknown_auth_mode_rejected() -> None:

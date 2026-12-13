@@ -99,8 +99,7 @@ class KeycloakServiceTokenProvider:
                     "client_secret": self._client_secret,
                     "subject_token": subject_token,
                     "subject_token_type": _ACCESS_TOKEN_TYPE,
-                    "audience": self._audience,
-                    "scope": self._scope,
+                    **self._narrowing(),
                 },
             )
             return {"Authorization": f"Bearer {token}"}
@@ -111,11 +110,17 @@ class KeycloakServiceTokenProvider:
                 "grant_type": "client_credentials",
                 "client_id": self._client_id,
                 "client_secret": self._client_secret,
-                "audience": self._audience,
-                "scope": self._scope,
+                **self._narrowing(),
             },
         )
         return {"Authorization": f"Bearer {token}", "X-Tenant-Id": str(organization_id)}
+
+    def _narrowing(self) -> dict[str, str]:
+        """The optional ``audience`` / ``scope`` parameters, each left out when blank: Keycloak 26
+        answers a blank ``scope`` with 400 ``invalid_scope``, but takes no ``scope`` as "the client's
+        default scopes"."""
+        optional = {"audience": self._audience.strip(), "scope": self._scope.strip()}
+        return {name: value for name, value in optional.items() if value}
 
     def _fetch(self, *, cache_key: str, data: dict[str, str]) -> str:
         now = time.monotonic()
