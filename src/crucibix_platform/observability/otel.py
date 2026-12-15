@@ -3,7 +3,8 @@
 ``configure_observability(app, settings)`` is the single entry point every service's app factory
 calls (it already does, via :func:`crucibix_platform.api.app.create_app`). It:
 
-* always configures **structlog** JSON logging; then
+* always configures **structlog** JSON logging, and keeps query strings out of the uvicorn and httpx
+  log lines; then
 * if — and only if — ``settings.otel_exporter_otlp_endpoint`` is set (staging/prod, or a local
   collector), stands up a real OpenTelemetry pipeline: a ``TracerProvider`` + OTLP span exporter and
   a ``MeterProvider`` + OTLP metric exporter, both carrying a ``Resource`` with ``service.name`` /
@@ -26,6 +27,7 @@ import structlog
 from fastapi import FastAPI
 
 from crucibix_platform.config import PlatformSettings
+from crucibix_platform.observability.query_strings import drop_query_strings
 
 try:  # Shipped dependency; import defensively so a stripped image still boots (just un-traced).
     from opentelemetry import metrics, trace
@@ -53,8 +55,9 @@ _global_instrumented = False
 
 
 def configure_logging(level: str = "INFO") -> None:
-    """Structured JSON logging via structlog (unchanged contract; always applied)."""
+    """Structured JSON logging via structlog, and no query strings from the libraries' own loggers."""
     logging.basicConfig(level=level)
+    drop_query_strings()
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,

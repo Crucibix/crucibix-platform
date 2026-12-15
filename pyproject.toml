@@ -52,6 +52,8 @@ dev = [
     # imported lazily inside the helpers so they are only needed when a service actually runs them.
     "pyyaml>=6.0",
     "schemathesis>=3.38",
+    # Services run under uvicorn; the query-string tests start it the way their Dockerfiles do.
+    "uvicorn>=0.30",
 ]
 
 [tool.hatch.build.targets.wheel]
