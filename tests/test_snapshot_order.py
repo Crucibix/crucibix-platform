@@ -10,9 +10,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import String, create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from crucibix_platform.events.envelope import EventEnvelope
 from crucibix_platform.events.snapshots import EntitlementSnapshot, SnapshotVersion, revision_of
+from crucibix_platform.persistence.snapshot import SnapshotVersionMixin
 
 T0 = datetime(2026, 12, 28, 16, 56, 5, 855000, tzinfo=UTC)
 T1 = T0 + timedelta(milliseconds=40)
@@ -114,3 +117,56 @@ def test_the_prod_reordering_keeps_the_newer_snapshot() -> None:
             stored, applied = snap.version, snap.modules
     assert applied == frozenset()
     assert stored == newer.version
+
+
+# --- SnapshotVersionMixin: the stored side --------------------------------------------------------
+
+
+class _Base(DeclarativeBase):
+    pass
+
+
+class _Row(_Base, SnapshotVersionMixin):
+    __tablename__ = "snapshot_rows"
+    key: Mapped[str] = mapped_column(String(8), primary_key=True)
+    payload: Mapped[str] = mapped_column(String(32))
+
+
+def _replace(session: Session, payload: str, version: SnapshotVersion | None) -> bool:
+    row = session.scalar(select(_Row).where(_Row.key == "org").with_for_update())
+    if row is None:
+        row = _Row(key="org", payload=payload)
+        session.add(row)
+    elif not row.holds_older_than(version):
+        return False
+    row.payload = payload
+    row.stamp_snapshot_version(version)
+    return True
+
+
+def test_the_mixin_round_trips_and_refuses_an_older_snapshot() -> None:
+    engine = create_engine("sqlite://")
+    _Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        assert _replace(s, "newer", SnapshotVersion(revision=2, occurred_at=T1)) is True
+        s.commit()
+    with Session(engine) as s:
+        assert _replace(s, "older", SnapshotVersion(revision=1, occurred_at=T0)) is False
+        s.commit()
+    with Session(engine) as s:
+        row = s.get(_Row, "org")
+        assert row is not None
+        assert row.payload == "newer"
+        assert row.snapshot_version.revision == 2
+
+
+def test_an_unversioned_row_is_replaced_and_an_unversioned_write_always_lands() -> None:
+    engine = create_engine("sqlite://")
+    _Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        assert _replace(s, "seed", None) is True
+        assert _replace(s, "event", SnapshotVersion(revision=1, occurred_at=T0)) is True
+        assert _replace(s, "reseed", None) is True
+        row = s.get(_Row, "org")
+        assert row is not None
+        assert (row.payload, row.snapshot_revision, row.snapshot_occurred_at) == ("reseed", None, None)
